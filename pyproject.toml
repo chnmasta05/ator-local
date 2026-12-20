@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ator-local"
+version = "0.1.0"
+description = "Self-hosted search over Anna's Archive metadata torrents, for the ATor dashboard"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "zstandard>=0.22",
+    "orjson>=3.9",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+ator-local = "ator_local.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ator_local = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

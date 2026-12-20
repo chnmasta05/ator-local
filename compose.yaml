@@ -1,0 +1,32 @@
+# ator-local on TrueNAS: Apps > Discover Apps > ⋮ > Install via YAML.
+# Set up for this NAS: qBittorrent app "qbittorrent-safe" (Web UI on host port 30024,
+# downloads in /mnt/master/apps/qBittorrent/downloads = /downloads inside qBittorrent).
+# Replace the two CHANGE-ME values. README.md has the details.
+
+services:
+  indexer:
+    image: ghcr.io/CHANGE-ME/ator-local:main          # your GitHub username, lowercase
+    command: index
+    user: "568:568"
+    restart: unless-stopped
+    environment:
+      ATOR_QBIT_URL: http://host.docker.internal:30024
+      ATOR_QBIT_USERNAME: admin
+      ATOR_QBIT_PASSWORD: CHANGE-ME                     # your qBittorrent Web UI password
+      # Or keep it out of the app config: mount a file and set ATOR_QBIT_PASSWORD_FILE instead.
+      ATOR_QBIT_SAVE_PATH: /downloads/ator-metadata
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - /mnt/master/apps/ator:/data
+      - /mnt/master/apps/qBittorrent/downloads:/downloads:ro
+
+  search:
+    image: ghcr.io/CHANGE-ME/ator-local:main
+    command: serve
+    user: "568:568"
+    restart: unless-stopped
+    ports:
+      - "30090:8080"
+    volumes:
+      - /mnt/master/apps/ator:/data
