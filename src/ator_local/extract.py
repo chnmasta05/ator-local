@@ -153,12 +153,12 @@ def _md5(value: Any) -> str | None:
     return None
 
 
-def _int(value: Any) -> int | None:
+def _int(value: Any, minimum: int = 1) -> int | None:
     try:
         n = int(value)
     except (TypeError, ValueError):
         return None
-    return n if n > 0 else None
+    return n if n >= minimum else None
 
 
 # ---- lookup ----------------------------------------------------------------
@@ -200,7 +200,7 @@ def extract(rec: Any, collection: str, fallback_key: str) -> tuple[Record | None
     if collection == BYTEOFFSETS:
         md5, torrent = _md5(meta.get("md5")), meta.get("torrent_filename")
         if md5 and isinstance(torrent, str) and torrent:
-            return None, FileRef(f"bo:{md5}:{torrent}", md5, None, torrent, None, _int(meta.get("byte_start")))
+            return None, FileRef(f"bo:{md5}:{torrent}", md5, None, torrent, None, _int(meta.get("byte_start"), 0))
         return None, None
 
     f = _Fields(meta)

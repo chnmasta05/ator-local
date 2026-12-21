@@ -75,20 +75,22 @@ class Search:
         if not self.db_path.exists():
             return 503, {"error": "The index has not been created yet."}
         conn = db.connect(self.db_path, readonly=True, cache_mb=64)
+        want = limit + 1  # one extra row tells whether there is another page
         try:
             ranked = True
             try:
                 ids = self._timed(conn, "SELECT rowid FROM records_fts WHERE records_fts MATCH ? "
-                                        "ORDER BY rank LIMIT ? OFFSET ?", (match, limit + 1, offset), self.rank_timeout)
+                                        "ORDER BY rank LIMIT ? OFFSET ?", (match, want, offset), self.rank_timeout)
             except sqlite3.OperationalError as e:
                 if "interrupt" not in str(e):
                     raise
                 ranked = False  # very common words: return matches without relevance ranking
                 ids = self._timed(conn, "SELECT rowid FROM records_fts WHERE records_fts MATCH ? LIMIT ? OFFSET ?",
-                                  (match, limit + 1, offset), self.query_timeout)
+                                  (match, want, offset), self.query_timeout)
             ids = [r[0] for r in ids]
-            results = [self._result(conn, i) for i in ids[:limit]]
-            return 200, {"query": q, "results": [r for r in results if r], "has_more": len(ids) > limit,
+            # Offsets count index rows (the page advances by `limit`), so copies of a book are
+            # collapsed within a page; a page can show slightly fewer than `limit` books.
+            return 200, {"query": q, "results": self._results(conn, ids[:limit]), "has_more": len(ids) > limit,
                          "ranked": ranked, "offset": offset}
         except sqlite3.OperationalError as e:
             if "interrupt" in str(e):
@@ -100,19 +102,31 @@ class Search:
             conn.close()
 
     @staticmethod
-    def _result(conn: sqlite3.Connection, rowid: int) -> dict | None:
-        row = conn.execute(
-            "SELECT title, author, publisher, year, language, isbn, extension, filesize, md5, source, ident "
-            "FROM records WHERE id=?", (rowid,)).fetchone()
-        if not row:
-            return None
-        title, author, publisher, year, language, isbn, ext, size, md5, source, ident = row
-        out = {"title": title or "Untitled", "author": author or "", "publisher": publisher or "",
-               "year": year or "", "lang": language or "", "isbn": isbn or "", "format": ext or "",
-               "size_bytes": size or 0, "md5": md5 or "", "source": source}
-        loc = db.locate(conn, md5, ident)
-        if loc:
-            out["torrent"], out["file_path"], out["byte_start"] = loc[0], loc[1] or "", loc[2]
+    def _results(conn: sqlite3.Connection, ids: list[int]) -> list[dict]:
+        """Rows for ids (in rank order), one per book, with torrent locations; a handful of queries."""
+        if not ids:
+            return []
+        rows = {r[0]: r[1:] for r in conn.execute(
+            "SELECT id, title, author, publisher, year, language, isbn, extension, filesize, md5, source, ident "
+            f"FROM records WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        seen, picked = set(), []
+        for i in ids:
+            row = rows.get(i)
+            if not row:
+                continue
+            key = row[10] or row[8] or i  # same zlib/IA id or same md5: the same book scraped again
+            if key not in seen:
+                seen.add(key)
+                picked.append(row)
+        locations = db.locate_many(conn, [(r[8], r[10]) for r in picked])
+        out = []
+        for (title, author, publisher, year, language, isbn, ext, size, md5, source, _), loc in zip(picked, locations):
+            item = {"title": title or "Untitled", "author": author or "", "publisher": publisher or "",
+                    "year": year or "", "lang": language or "", "isbn": isbn or "", "format": ext or "",
+                    "size_bytes": size or 0, "md5": md5 or "", "source": source}
+            if loc:
+                item["torrent"], item["file_path"], item["byte_start"] = loc[0], loc[1] or "", loc[2]
+            out.append(item)
         return out
 
 

@@ -55,10 +55,12 @@ API_BASE = window.location.origin;
 
     var c = s.current, work;
     if (s.state === 'indexing' && c) {
-      work = short(c.file) + ': ' + (c.progress * 100).toFixed(1) + '% · ' + num(c.records) + ' records · ' +
+      work = c.note ? short(c.file) + ': ' + c.note :
+        short(c.file) + ': ' + (c.progress * 100).toFixed(1) + '% · ' + num(c.records) + ' records · ' +
         num(c.rate) + '/s (file ' + c.position + ' of ' + c.of + ')';
     } else {
       work = {starting: 'starting', idle: 'waiting for downloads to finish', indexing: 'indexing',
+              optimizing: 'merging the search index so searches need fewer disk reads',
               error: 'error: ' + (s.last_error || 'see the indexer log')}[s.state] || s.state;
     }
     row('Indexer', work, s.state === 'error' ? 'var(--red)' : null);

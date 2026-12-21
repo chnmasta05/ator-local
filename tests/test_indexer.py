@@ -59,6 +59,9 @@ def test_full_cycle(setup):
     meta = downloads / "ator-metadata"
     recs = [zlib_record(100 + i, f"Quantum Garden {i}") for i in range(1200)]
     recs.append(zlib_record(5000, "三体", isbns=["9787020002207"], author="刘慈欣"))
+    dup = zlib_record(107, "Quantum Garden 7")  # zlib re-scraped the same book: new aacid, same id
+    dup["aacid"] = dup["aacid"].replace("20240809T171652Z", "20250101T000000Z")
+    recs.append(dup)
     write_seekable(meta / f"{AAC}zlib3_records__20240809T171652Z--20261118T180605Z.jsonl.seekable.zst", recs)
     write_seekable(meta / f"{AAC}zlib3_files__20230808T051503Z--20261118T165842Z.jsonl.seekable.zst",
                    [zlib_file(100 + i) for i in range(1200)])
@@ -73,17 +76,31 @@ def test_full_cycle(setup):
     ix.cycle()  # indexes the finished zlib files; wave 1 is idle, so wave 2 (byte offsets) is added
     assert BYTEOFFSETS in qbit.torrents and GOODREADS not in qbit.torrents
     status = json.loads(settings.status_path.read_text())
-    assert status["records"] == 1201 and status["sources"] == {"indexed": 2, "unsupported": 1}
+    assert status["records"] == 1202 and status["sources"] == {"indexed": 2, "unsupported": 1}
     assert status["torrents"]["wanted"] == 5 and status["torrents"]["complete"] == 3
 
     search = Search(settings)
     code, body = search("quantum garden 7")
     assert code == 200 and body["results"][0]["title"] == "Quantum Garden 7"
     hit = body["results"][0]
+    assert [r["title"] for r in body["results"]].count("Quantum Garden 7") == 1  # copies collapsed
     assert hit["torrent"].startswith("annas_archive_data__aacid__zlib3_files__")  # joined via zlibrary_id
     assert hit["file_path"].endswith("__107__f107") and hit["year"] == "2022" and hit["format"] == "epub"
     assert search("三体")[1]["results"][0]["author"] == "刘慈欣"
     assert search("978-7-02-000220-7")[1]["results"][0]["title"] == "三体"
+    assert "torrent" not in search("三体")[1]["results"][0]
+
+    # Byte offsets: loaded append-only, then indexed; they locate books zlib3_files does not cover.
+    bo_name = f"{AAC}torrents_byteoffsets_records__20250712T225427Z--20250712T225427Z.jsonl.seekable.zst"
+    write_seekable(meta / bo_name, [{"aacid": f"bo{i}", "metadata": {
+        "md5": f"{5000 + i:032x}", "torrent_filename": "pilimi-zlib2-22400000-22433982.torrent",
+        "byte_start": 512 * i}} for i in range(3000)])
+    qbit.finish(BYTEOFFSETS, "/downloads/ator-metadata/" + bo_name)
+    ix.cycle()
+    assert db.has_index(ix.conn, "offsets_md5")
+    assert ix.conn.execute("SELECT count(*) FROM offsets").fetchone()[0] == 3000
+    hit = search("三体")[1]["results"][0]
+    assert (hit["torrent"], hit["byte_start"]) == ("pilimi-zlib2-22400000-22433982.torrent", 0)
 
     before = db.record_count(ix.conn)
     ix.cycle()  # nothing new: no re-indexing
@@ -119,3 +136,27 @@ def test_bad_password_is_reported(setup):
     ix = Indexer(Settings(**{**settings.__dict__, "qbit_password": "wrong"}))
     with pytest.raises(Exception, match="rejected"):
         ix.cycle()
+
+
+def test_idle_cycles_merge_the_search_index(tmp_path, site):
+    meta = tmp_path / "metadata"
+    meta.mkdir()
+    for n in range(3):
+        p = write_seekable(meta / f"{AAC}c{n}_records__a--b.jsonl.seekable.zst",
+                           [{"aacid": f"{n}-{i}", "metadata": {"title": f"Book {n} {i}"}} for i in range(45000)])
+        os.utime(p, (time.time() - 3600,) * 2)
+    ix = Indexer(Settings(data_dir=tmp_path / "data", metadata_dir=meta, site_dir=site))
+    ix.cycle()  # indexes in 20k-row batches: several segments
+    assert db.fts_segments(ix.conn) > 1
+    ix.cycle()  # nothing new to index: merges
+    assert db.fts_segments(ix.conn) == 1
+    assert json.loads(ix.s.status_path.read_text())["fts_segments"] == 1
+
+
+def test_locate_lookups_use_indexes(tmp_path):
+    conn = db.connect(tmp_path / "x.db")
+    db.finish_offsets_load(conn)
+    for table in ("files", "offsets"):
+        extra = " AND key NOT LIKE 'bo:%'" if table == "files" else ""
+        plan = conn.execute(f"EXPLAIN QUERY PLAN SELECT * FROM {table} WHERE md5 IN (?,?){extra}", ("a", "b")).fetchall()
+        assert "USING INDEX" in str(plan), plan

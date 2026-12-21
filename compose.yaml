@@ -5,7 +5,7 @@
 
 services:
   indexer:
-    image: ghcr.io/CHANGE-ME/ator-local:main          # your GitHub username, lowercase
+    image: ghcr.io/CHANGE-ME/ator-local:0.2.0         # your GitHub username (lowercase) and release
     command: index
     user: "568:568"
     restart: unless-stopped
@@ -22,7 +22,7 @@ services:
       - /mnt/master/apps/qBittorrent/downloads:/downloads:ro
 
   search:
-    image: ghcr.io/CHANGE-ME/ator-local:main
+    image: ghcr.io/CHANGE-ME/ator-local:0.2.0
     command: serve
     user: "568:568"
     restart: unless-stopped

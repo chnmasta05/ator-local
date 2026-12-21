@@ -50,6 +50,7 @@ class Settings:
     scan_interval: float = 300.0
     min_file_age: float = 300.0
     sqlite_cache_mb: int = 1024
+    merge_budget: float = 600.0
     rate_limit_per_min: int = 120
 
     qbit_url: str | None = None
@@ -102,6 +103,7 @@ class Settings:
             scan_interval=parse_duration(_get(env, "SCAN_INTERVAL", "5m")),
             min_file_age=parse_duration(_get(env, "MIN_FILE_AGE", "5m")),
             sqlite_cache_mb=int(_get(env, "SQLITE_CACHE_MB", str(d.sqlite_cache_mb))),
+            merge_budget=parse_duration(_get(env, "MERGE_BUDGET", "10m")),
             rate_limit_per_min=int(_get(env, "RATE_LIMIT_PER_MIN", str(d.rate_limit_per_min))),
             qbit_url=(_get(env, "QBIT_URL") or "").rstrip("/") or None,
             qbit_username=_get(env, "QBIT_USERNAME"),

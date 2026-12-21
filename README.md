@@ -108,6 +108,7 @@ All settings are environment variables.
 | `ATOR_DATA_DIR` | `/data` | `index.db` and `status.json` |
 | `ATOR_METADATA_DIR` / `ATOR_MIN_FILE_AGE` | `/metadata` / `5m` | folder mode only |
 | `ATOR_SQLITE_CACHE_MB` | `1024` | |
+| `ATOR_MERGE_BUDGET` | `10m` | per idle cycle, time spent merging the search index (fewer disk reads per search); `0` turns it off |
 | `ATOR_PORT` / `ATOR_RATE_LIMIT_PER_MIN` | `8080` / `120` | `serve` |
 
 **Folder mode.** Without `ATOR_QBIT_URL`, `index` indexes files in `ATOR_METADATA_DIR` once
@@ -130,6 +131,27 @@ downloads elsewhere or names them `*.!qB`. Otherwise half-downloaded files would
 - the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
 
 The ATor UI is pinned to a tested upstream commit with the `ATOR_REF` build argument.
+
+## Updating
+
+1. Upload the changed files to the GitHub repo (dragging the whole folder again replaces them).
+2. On GitHub, go to Releases › Draft a new release, create a tag such as `v0.2.0`, and publish.
+   The workflow builds `ghcr.io/<you>/ator-local:0.2.0`.
+3. In TrueNAS, open Apps › ator › Edit, change both `image:` tags to the new version, and save.
+   A new tag makes TrueNAS download the new image.
+
+The database carries over. New versions add what they need on startup.
+
+## How it stays fast on hard drives
+
+- Each search runs a handful of batched queries (full-text, the records, then torrent
+  locations), not several queries per result.
+- The byte-offsets map (hundreds of millions of rows) is appended without an index, and the
+  index is built once at the end. Keeping a random-order index up to date while loading
+  costs a disk seek per row.
+- When there's nothing to index, the indexer merges the full-text index's segments. Every
+  search word is looked up once per segment, and bulk loading leaves dozens of them.
+- Re-scraped copies of the same book (same zlib or IA id, or the same md5) are shown once.
 
 ## Development
 

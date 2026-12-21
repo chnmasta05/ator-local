@@ -12,7 +12,7 @@ from typing import Iterator
 
 from . import db, reader, torrents
 from .config import Settings
-from .extract import collection_of, extract
+from .extract import BYTEOFFSETS, collection_of, extract
 
 log = logging.getLogger(__name__)
 
@@ -87,10 +87,19 @@ class Indexer:
                            mode="qbittorrent" if self.qbit else "folder", **self.summary())
         for i, path in enumerate(sorted(pending, key=file_priority), 1):
             self.index_file(path, i, len(pending))
-        if pending:
-            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        if not pending:
+            self.tidy_fts()
+        self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         self.status.update(force=True, state="idle", current=None, last_error=None,
                            next_check=_iso(time.time() + self.s.scan_interval), **self.summary())
+
+    def tidy_fts(self) -> None:
+        """When there is nothing to index, merge full-text segments so searches need fewer seeks."""
+        if self.s.merge_budget <= 0 or db.fts_segments(self.conn) <= 1:
+            return
+        self.status.update(force=True, state="optimizing", current=None)
+        done = db.merge_fts(self.conn, self.s.merge_budget)
+        log.info("search index: %d segment(s) left%s", db.fts_segments(self.conn), "" if done else ", continuing later")
 
     # ---- torrents ----------------------------------------------------------
     def refresh_plan(self) -> None:
@@ -187,6 +196,9 @@ class Indexer:
             return
         note = "no seek table at the end; the file may be incomplete" if reader.looks_truncated(path) else None
         log.info("indexing %s (%.2f GB) [%d/%d]", path.name, path.stat().st_size / 1e9, position, total)
+        offsets = collection == BYTEOFFSETS
+        if offsets:
+            db.begin_offsets_load(self.conn, path.name)
         records, files = [], []
         n_rec = n_file = skipped = 0
         start = time.time()
@@ -199,7 +211,10 @@ class Indexer:
             })
 
         def flush() -> None:
-            db.write_batch(self.conn, records, files)
+            if offsets:
+                db.write_offsets(self.conn, files, path.name)
+            else:
+                db.write_batch(self.conn, records, files)
             records.clear()
             files.clear()
 
@@ -223,6 +238,12 @@ class Indexer:
             note += f"stopped early: {type(e).__name__}: {e}"
             log.warning("%s: %s (keeping %d records read before it)", path.name, e, n_rec)
         flush()
+        if offsets:
+            log.info("  building the md5 lookup for %d byte offsets", n_file)
+            self.status.update(force=True, current={"file": path.name, "collection": collection, "progress": 1.0,
+                                                    "records": 0, "rate": 0, "position": position, "of": total,
+                                                    "note": "building md5 lookup"})
+            db.finish_offsets_load(self.conn)
         self._finish(path, collection, "partial" if note else "indexed", note, n_rec, n_file, skipped)
         log.info("  %s: %d records, %d file locations in %.0fs", collection, n_rec, n_file, time.time() - start)
 
@@ -235,6 +256,7 @@ class Indexer:
             counts[r[4]] = counts.get(r[4], 0) + 1
         return {
             "records": db.record_count(self.conn),
+            "fts_segments": db.fts_segments(self.conn),
             "sources": counts,
             "recent": [dict(zip(("name", "collection", "records", "files", "status", "note", "at"), r))
                        for r in rows[:30]],
